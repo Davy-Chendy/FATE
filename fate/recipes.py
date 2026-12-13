@@ -1,4 +1,4 @@
-"""Translate a Table 1 row into the original task evaluator's arguments."""
+"""Build task evaluator commands from Table 1 settings."""
 
 import json
 import sys
@@ -22,7 +22,7 @@ def command(module, **kwargs):
 
 
 def classification(r, paths, ckpt, out, cache, smoke):
-    method = {"noadapt": "no_adapt", "fate": "consistency"}.get(r.method, r.method)
+    method = "no_adapt" if r.method == STATIC else r.method
     v3 = r.backbone == "dinov3"
     args = dict(
         method=method,
@@ -55,6 +55,8 @@ def classification(r, paths, ckpt, out, cache, smoke):
     )
     if method in ("tent", "eata", "sar"):
         args["baseline_lr"] = r.lr
+    if method == "fate":
+        args["fate_lr"] = r.lr
     argv = command("tasks.classification.eval_tta", **args)
     return argv + [
         "--exp_type",
@@ -67,8 +69,6 @@ def classification(r, paths, ckpt, out, cache, smoke):
         str(ckpt),
         "--drop_path_rate",
         str(drop),
-        "--consistency_lr",
-        str(r.lr),
     ]
 
 
@@ -103,14 +103,14 @@ def segmentation(r, paths, ckpt, out, cache, smoke):
             max_samples=10 if smoke else 0,
             expected_samples=10 if smoke else r.samples,
         )
-    method = {"noadapt": "no_adapt", "fate": "consistency", "eata": "eata_fisher"}.get(r.method, r.method)
+    method = {"noadapt": "no_adapt", "eata": "eata_fisher"}.get(r.method, r.method)
     if r.method != STATIC:
-        args[("consistency" if r.method == "fate" else r.method) + "_lr"] = r.lr
+        args[r.method + "_lr"] = r.lr
     if r.method == "fate":
         args.update(
-            consistency_loss="hard_ce",
+            fate_loss="hard_ce",
             drop_path_rate=0.1 if r.backbone == "dinov3" else -1,
-            consistency_independent_drop_path=r.backbone == "dinov3",
+            fate_independent_drop_path=r.backbone == "dinov3",
         )
     return command(
         "tasks.segmentation.eval_tta",
@@ -178,7 +178,6 @@ def depth(r, paths, ckpt, out, cache, smoke):
         )
     method = {
         "noadapt": "no_adapt",
-        "fate": "kl" if indoor and v3 else "soft_kl",
         "eata": "eata_fisher_fallback",
         "sar": "sar_fallback",
     }.get(r.method, r.method)
@@ -188,7 +187,7 @@ def depth(r, paths, ckpt, out, cache, smoke):
     if indoor:
         module = "eval_tta_nyudepth2_c" if v3 else "eval_vfm_tta"
         if v3:
-            args["kl_independent_drop_path"] = r.method == "fate"
+            args["fate_independent_drop_path"] = r.method == "fate"
         else:
             args.update(
                 setting="nyudepth2_c",
@@ -219,7 +218,7 @@ def detection(r, paths, ckpt, out, cache, smoke):
         run_name="eval",
     )
     if r.method in ("whw", "fate+whw"):
-        module = "eval_whw_fate" if r.method == "fate+whw" else "eval_whw"
+        module = "eval_fate_whw" if r.method == "fate+whw" else "eval_whw"
         return command(
             "tasks.detection2d." + module,
             **args,
@@ -231,9 +230,7 @@ def detection(r, paths, ckpt, out, cache, smoke):
             expected_checkpoint_sha256=r.checkpoint["sha256"],
             expected_source_stats_sha256=sha256(cache) if cache.is_file() else "<source-stats-sha256>",
         )
-    method = {"noadapt": "no_adapt", "eata": "eata_fisher", "sar": "sar_fallback", "fate": "soft_kl"}.get(
-        r.method, r.method
-    )
+    method = {"noadapt": "no_adapt", "eata": "eata_fisher", "sar": "sar_fallback"}.get(r.method, r.method)
     return command(
         "tasks.detection2d.eval_tta",
         **args,

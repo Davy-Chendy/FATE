@@ -5,6 +5,7 @@ import os
 import tempfile
 import unittest
 from collections import Counter
+from importlib import import_module
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,7 +17,7 @@ from fate.recipes import EVALUATORS, auxiliary
 from fate.results import report, write_json
 from fate.smoke import example
 from fate.source import training_command
-from tta_library.consistency import consistency_loss
+from tta_library.fate import fate_loss
 
 
 class AlgorithmTest(unittest.TestCase):
@@ -26,7 +27,7 @@ class AlgorithmTest(unittest.TestCase):
     def test_kl_direction_and_anchor_gradient(self):
         anchor = torch.tensor([[2.0, -1.0, 1.0], [-2.0, -1.0, 1.0]], requires_grad=True)
         probe = torch.tensor([[0.0, 1.0, -2.0], [1.0, 1.0, 2.0]], requires_grad=True)
-        consistency_loss(probe, anchor).backward()
+        fate_loss(probe, anchor).backward()
         self.assertIsNone(anchor.grad)
         expected = (probe.detach().softmax(1) - anchor.detach().softmax(1)) / len(probe)
         torch.testing.assert_close(probe.grad, expected)
@@ -67,11 +68,53 @@ class RecipeTest(unittest.TestCase):
                     self.assertNotIn("--amp", argv)
                     self.assertEqual(argv[argv.index("--batch-size") + 1], "4")
                     self.assertIn(str(cache), prepare)
+                if run.method == "fate+whw":
+                    self.assertEqual(argv[2], "tasks.detection2d.eval_fate_whw")
         for task, backbone in CHECKPOINTS:
             with self.subTest(task=task, backbone=backbone):
                 train = training_command(task, backbone, paths)
                 self.assertIn("--drop-path-rate", train)
                 self.assertEqual(train[train.index("--drop-path-rate") + 1], "0.1")
+
+    def test_fate_evaluator_arguments(self):
+        paths = local_paths()
+        for run in TABLE:
+            if run.method != "fate":
+                continue
+            with self.subTest(key=run.key):
+                source = paths["weights"] / run.checkpoint["file"]
+                argv = EVALUATORS[run.task](run, paths, source, paths["output"], None, False)
+                self.assertEqual(argv[argv.index("--method") + 1], "fate")
+                evaluator = import_module(argv[2])
+                parse = evaluator.get_args if run.target == "imagenet-c" else evaluator.parse_args
+                with patch("sys.argv", argv[2:]):
+                    args = parse()
+                self.assertEqual(args.method, "fate")
+                if run.target == "imagenet-c" or run.task == "segmentation":
+                    self.assertEqual(args.fate_lr, run.lr)
+                else:
+                    self.assertEqual(args.lr, run.lr)
+                if run.task == "segmentation":
+                    self.assertEqual(args.fate_loss, "hard_ce")
+                if run.task == "detection":
+                    self.assertEqual(args.detection_prob_model, "categorical")
+                    self.assertEqual(args.adapt_optimizer, "adam")
+
+    def test_saved_method_and_loss_names(self):
+        from tasks.segmentation.eval_tta import parse_args
+
+        argv = [
+            "eval",
+            "--checkpoint",
+            "model.pth",
+            "--method=consistency",
+            "--consistency-loss",
+            "soft_kl",
+        ]
+        with patch("sys.argv", argv):
+            args = parse_args()
+        self.assertEqual(args.method, "fate")
+        self.assertEqual(args.fate_loss, "soft_kl")
 
     def test_local_override_and_digest_guard(self):
         with tempfile.TemporaryDirectory() as d:

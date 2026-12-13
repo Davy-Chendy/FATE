@@ -32,6 +32,7 @@ from models.dinov3_detection import (
     load_retinanet_dinov3_from_checkpoint,
 )
 from models.vfm_detection import build_retinanet_vfm
+from tasks.cli import parse_tta_args
 from tasks.detection2d.eata_fisher import ewc_loss, load_eata_fisher
 from tta_library.spa import (
     bernoulli_kl_per_entry,
@@ -365,9 +366,9 @@ class DetectionTTAAdapter:
             self.optimizer = None
             return
 
-        if self.method in ("soft_kl", "hard_ce", "consistency"):
+        if self.method in ("fate", "hard_ce"):
             self.model.train()
-            if self.args.consistency_independent_drop_path:
+            if self.args.fate_independent_drop_path:
                 enabled = enable_independent_sample_drop(self.model)
                 args.independent_drop_modules = enabled
                 print(f"Enabled independent sample drop in {enabled} DINOv3 blocks")
@@ -376,10 +377,9 @@ class DetectionTTAAdapter:
                 args.disabled_rope_augment_modules = disabled
                 print(f"Disabled train-time RoPE coordinate augmentation in {disabled} modules")
             set_batchnorm_eval(self.model)
-            params, names = collect_norm_affine_params(self.model, method="consistency")
         else:
             self.model.eval()
-            params, names = collect_norm_affine_params(self.model, method=self.method)
+        params, names = collect_norm_affine_params(self.model, method=self.method)
 
         if self.method == "spa" and self.args.detection_prob_model != "bernoulli":
             raise ValueError("SPA detection requires RetinaNet-native Bernoulli/sigmoid probabilities")
@@ -470,8 +470,8 @@ class DetectionTTAAdapter:
             return self._sar_step(images)
         if self.method == "sar_fallback":
             return self._sar_fallback_step(images)
-        if self.method in ("soft_kl", "hard_ce", "consistency"):
-            return self._consistency_step(images)
+        if self.method in ("fate", "hard_ce"):
+            return self._fate_step(images)
         if self.method == "spa":
             return self._spa_step(images)
         raise ValueError(f"Unknown method: {self.method}")
@@ -852,12 +852,12 @@ class DetectionTTAAdapter:
     @torch.enable_grad()
     # Equations (4) and (5). The full path selects matching class-logit rows.
     # Reuse their indices on the probe and skip the update for an empty set.
-    def _consistency_step(self, images: List[torch.Tensor]):
+    def _fate_step(self, images: List[torch.Tensor]):
         self.optimizer.zero_grad()
         was_training = self.model.training
         self.model.eval()
-        stopgrad_anchor = not self.args.consistency_anchor_requires_grad
-        if self.args.consistency_anchor_mode == "full":
+        stopgrad_anchor = not self.args.fate_anchor_requires_grad
+        if self.args.fate_anchor_mode == "full":
             if stopgrad_anchor:
                 with torch.no_grad():
                     prediction_detections, anchor_outputs = detection_forward_with_logits(
@@ -865,7 +865,7 @@ class DetectionTTAAdapter:
                     )
             else:
                 prediction_detections, anchor_outputs = detection_forward_with_logits(self.model, images)
-        elif self.args.consistency_anchor_mode == "stochastic":
+        elif self.args.fate_anchor_mode == "stochastic":
             with torch.no_grad():
                 prediction_detections, _ = detection_forward_with_logits(self.model, images)
             self.model.train()
@@ -877,7 +877,7 @@ class DetectionTTAAdapter:
             else:
                 _, anchor_outputs = detection_forward_with_logits(self.model, images)
         else:
-            raise ValueError(f"Unknown consistency anchor mode: {self.args.consistency_anchor_mode}")
+            raise ValueError(f"Unknown FATE anchor mode: {self.args.fate_anchor_mode}")
         anchor_logits, selected_indices = select_detection_logits(
             anchor_outputs,
             self.args.tta_score_thresh,
@@ -903,9 +903,7 @@ class DetectionTTAAdapter:
                 labels = anchor_logits.detach().argmax(dim=-1)
                 loss = F.cross_entropy(student_logits, labels)
             else:
-                teacher_targets = (
-                    anchor_logits.detach().sigmoid() >= self.args.consistency_hard_thresh
-                ).float()
+                teacher_targets = (anchor_logits.detach().sigmoid() >= self.args.fate_hard_thresh).float()
                 loss = F.binary_cross_entropy_with_logits(student_logits, teacher_targets, reduction="mean")
         else:
             loss = detection_soft_kl_loss(
@@ -1251,9 +1249,8 @@ def parse_args():
             "eata_fisher_fallback",
             "sar",
             "sar_fallback",
-            "soft_kl",
+            "fate",
             "hard_ce",
-            "consistency",
             "spa",
         ],
     )
@@ -1299,24 +1296,24 @@ def parse_args():
         help="probability model for RetinaNet dense classification logits during TTA; Bernoulli matches sigmoid focal training",
     )
     parser.add_argument(
-        "--consistency-hard-thresh",
+        "--fate-hard-thresh",
         type=float,
         default=0.5,
-        help="sigmoid threshold for hard consistency targets when using the Bernoulli detection model",
+        help="sigmoid threshold for hard targets when using the Bernoulli detection model",
     )
     parser.add_argument(
-        "--consistency-independent-drop-path",
+        "--fate-independent-drop-path",
         action="store_true",
         help="use independent Bernoulli sample drop so stochastic depth remains active at batch size one",
     )
     parser.add_argument(
-        "--consistency-anchor-mode",
+        "--fate-anchor-mode",
         choices=["full", "stochastic"],
         default="full",
-        help="anchor path used by consistency loss; full preserves the main-table FATE protocol",
+        help="FATE anchor path (Table 1 uses the full path)",
     )
     parser.add_argument(
-        "--consistency-anchor-requires-grad",
+        "--fate-anchor-requires-grad",
         action="store_true",
         help="allow gradients through the anchor branch; default preserves stop-gradient",
     )
@@ -1355,7 +1352,7 @@ def parse_args():
     parser.add_argument("--progress", choices=["auto", "on", "off"], default="auto")
     parser.add_argument("--log-every", type=int, default=0)
     parser.add_argument("--seed", type=int, default=2021)
-    return parser.parse_args()
+    return parse_tta_args(parser, "detection")
 
 
 def main():
@@ -1380,16 +1377,16 @@ def main():
         hasattr(module, "independent_sample_drop") for module in model.modules()
     )
     if (
-        args.method in ("soft_kl", "hard_ce", "consistency")
+        args.method in ("fate", "hard_ce")
         and args.batch_size == 1
         and args.drop_path_rate != 0
         and supports_independent_sample_drop
-        and not args.consistency_independent_drop_path
+        and not args.fate_independent_drop_path
     ):
         print(
             "WARNING: using DINOv3 fixed-count sample drop at detection batch size one, "
             "which keeps the only sample and removes the intended stochastic path. "
-            "Pass --consistency-independent-drop-path for the corrected protocol.",
+            "Pass --fate-independent-drop-path for the corrected protocol.",
             flush=True,
         )
 

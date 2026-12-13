@@ -12,6 +12,7 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
+from tasks.cli import parse_tta_args
 from tasks.segmentation.eata_fisher import ewc_loss, load_eata_fisher
 from tasks.segmentation.train_source import (
     ACDC_CONDITIONS,
@@ -134,13 +135,13 @@ def enable_independent_sample_drop(model: nn.Module):
     return enabled
 
 
-def collect_consistency_params(model: nn.Module, independent_drop_path: bool = False):
+def collect_fate_params(model: nn.Module, independent_drop_path: bool = False):
     if independent_drop_path:
         enabled = enable_independent_sample_drop(model)
         print(f"Enabled independent sample drop in {enabled} DINOv3 blocks")
     model.train()
     set_batchnorm_eval(model)
-    return collect_norm_affine_params(model, "consistency TTA")
+    return collect_norm_affine_params(model, "FATE")
 
 
 class SAM(torch.optim.Optimizer):
@@ -848,19 +849,17 @@ def sliding_window_tta_predict(model, image, args, optimizer, eata_state=None, e
                 target = teacher_logits.detach()
             elif args.method == "spa":
                 target = teacher_logits.detach()
-            elif args.method in ("consistency", "eata-c") and args.consistency_loss == "hard_ce":
+            elif args.method == "fate" and args.fate_loss == "hard_ce":
                 target = prepare_pseudo_labels(
                     teacher_logits,
                     args.ignore_index,
                     valid_size=(valid_h, valid_w),
                     entropy_threshold=args.pseudo_entropy_threshold,
                 )
-            elif args.method in ("consistency", "eata-c") and args.consistency_loss == "soft_kl":
+            elif args.method == "fate" and args.fate_loss == "soft_kl":
                 target = teacher_logits.detach()
             else:
-                raise ValueError(
-                    f"Unknown sliding-window TTA method/loss: {args.method}/{args.consistency_loss}"
-                )
+                raise ValueError(f"Unknown sliding-window TTA method/loss: {args.method}/{args.fate_loss}")
             cached_targets.append((top, left, bottom, right, valid_h, valid_w, target.cpu()))
 
     for _ in range(args.adapt_steps):
@@ -917,15 +916,15 @@ def sliding_window_tta_predict(model, image, args, optimizer, eata_state=None, e
                     teacher_logits=target,
                 )
                 merge_spa_diagnostics(adaptation_diagnostics, step_diagnostics)
-            elif args.method in ("consistency", "eata-c"):
-                teacher_logits = target if args.consistency_loss == "soft_kl" else None
-                pseudo_labels = target if args.consistency_loss == "hard_ce" else None
-                _, loss = forward_and_adapt_consistency(
+            elif args.method == "fate":
+                teacher_logits = target if args.fate_loss == "soft_kl" else None
+                pseudo_labels = target if args.fate_loss == "hard_ce" else None
+                _, loss = forward_and_adapt_fate(
                     model,
                     crop,
                     optimizer,
-                    args.consistency_temperature,
-                    args.consistency_loss,
+                    args.fate_temperature,
+                    args.fate_loss,
                     args.ignore_index,
                     teacher_logits=teacher_logits,
                     pseudo_labels=pseudo_labels,
@@ -1155,7 +1154,7 @@ def evaluate_spa_condition(model, loader, device, args, optimizer):
     area_label = torch.zeros(args.num_classes, device=device)
     diagnostics = empty_spa_diagnostics()
 
-    pbar = tqdm(loader, desc="SPA consistency", leave=False)
+    pbar = tqdm(loader, desc="SPA", leave=False)
     for batch_idx, (images, masks) in enumerate(pbar, start=1):
         if args.max_batches > 0 and batch_idx > args.max_batches:
             break
@@ -1219,7 +1218,7 @@ def segmentation_kl_loss(student_logits: torch.Tensor, teacher_logits: torch.Ten
 
 @torch.enable_grad()
 # Equation (4). A one-hot pixel anchor makes the forward KL a cross-entropy.
-def forward_and_adapt_consistency(
+def forward_and_adapt_fate(
     model,
     images,
     optimizer,
@@ -1247,7 +1246,7 @@ def forward_and_adapt_consistency(
     elif loss_name == "hard_ce":
         loss = segmentation_pseudo_ce_loss(student_logits, pseudo_labels, ignore_index)
     else:
-        raise ValueError(f"Unknown consistency loss: {loss_name}")
+        raise ValueError(f"Unknown FATE loss: {loss_name}")
     optimizer.zero_grad(set_to_none=True)
     loss.backward()
     optimizer.step()
@@ -1260,7 +1259,7 @@ def predict_eval_logits(model, images):
     return model(images)
 
 
-def evaluate_consistency_condition(model, loader, device, args, optimizer):
+def evaluate_fate_condition(model, loader, device, args, optimizer):
     model.eval()
     area_intersect = torch.zeros(args.num_classes, device=device)
     area_pred = torch.zeros(args.num_classes, device=device)
@@ -1268,7 +1267,7 @@ def evaluate_consistency_condition(model, loader, device, args, optimizer):
     loss_sum = 0.0
     loss_count = 0
 
-    pbar = tqdm(loader, desc=f"Consistency {args.consistency_loss}", leave=False)
+    pbar = tqdm(loader, desc=f"FATE {args.fate_loss}", leave=False)
     for batch_idx, (images, masks) in enumerate(pbar, start=1):
         if args.max_batches > 0 and batch_idx > args.max_batches:
             break
@@ -1288,7 +1287,7 @@ def evaluate_consistency_condition(model, loader, device, args, optimizer):
         else:
             teacher_logits = predict_eval_logits(model, images)
             pseudo_labels = None
-            if args.consistency_loss == "hard_ce":
+            if args.fate_loss == "hard_ce":
                 pseudo_labels = prepare_pseudo_labels(
                     teacher_logits,
                     args.ignore_index,
@@ -1296,12 +1295,12 @@ def evaluate_consistency_condition(model, loader, device, args, optimizer):
                 )
             loss = None
             for _ in range(args.adapt_steps):
-                _, loss = forward_and_adapt_consistency(
+                _, loss = forward_and_adapt_fate(
                     model,
                     images,
                     optimizer,
-                    args.consistency_temperature,
-                    args.consistency_loss,
+                    args.fate_temperature,
+                    args.fate_loss,
                     args.ignore_index,
                     teacher_logits=teacher_logits,
                     pseudo_labels=pseudo_labels,
@@ -1324,8 +1323,8 @@ def evaluate_consistency_condition(model, loader, device, args, optimizer):
         pbar.set_postfix(loss=f"{last_loss:.4f}")
 
     metrics = finalize_metrics(area_intersect, area_pred, area_label)
-    metrics["consistency_loss"] = loss_sum / max(1, loss_count)
-    metrics["consistency_loss_name"] = args.consistency_loss
+    metrics["fate_loss"] = loss_sum / max(1, loss_count)
+    metrics["fate_loss_name"] = args.fate_loss
     return metrics
 
 
@@ -1358,10 +1357,10 @@ def evaluate_condition(model, loader, device, args, optimizer=None, eata_fishers
         if optimizer is None:
             raise ValueError("SPA requires an optimizer")
         return evaluate_spa_condition(model, loader, device, args, optimizer)
-    if args.method in ("consistency", "eata-c"):
+    if args.method == "fate":
         if optimizer is None:
-            raise ValueError("consistency requires an optimizer")
-        return evaluate_consistency_condition(model, loader, device, args, optimizer)
+            raise ValueError("FATE requires an optimizer")
+        return evaluate_fate_condition(model, loader, device, args, optimizer)
     raise ValueError(f"Unknown method: {args.method}")
 
 
@@ -1372,8 +1371,8 @@ def parse_args():
     )
     parser.add_argument(
         "--method",
-        default="consistency",
-        choices=["no_adapt", "tent", "eata", "eata_fisher", "sar", "spa", "consistency", "eata-c"],
+        default="fate",
+        choices=["no_adapt", "tent", "eata", "eata_fisher", "sar", "spa", "fate"],
     )
     parser.add_argument(
         "--dataset",
@@ -1453,20 +1452,20 @@ def parse_args():
     parser.add_argument("--spa-mask-ratio", type=float, default=0.2)
     parser.add_argument("--spa-gamma", type=float, default=0.1)
     parser.add_argument("--spa-confidence-threshold", type=float, default=0.2)
-    parser.add_argument("--consistency-lr", type=float, default=1.5625e-4)
-    parser.add_argument("--consistency-momentum", type=float, default=0.9)
+    parser.add_argument("--fate-lr", type=float, default=1.5625e-4)
+    parser.add_argument("--fate-momentum", type=float, default=0.9)
     parser.add_argument(
-        "--consistency-independent-drop-path",
+        "--fate-independent-drop-path",
         action="store_true",
         help="use independent Bernoulli sample drop so stochastic depth remains active at batch size one",
     )
     parser.add_argument(
-        "--consistency-loss",
+        "--fate-loss",
         default="soft_kl",
         choices=["soft_kl", "hard_ce"],
-        help="soft_kl is dropout-KL consistency; hard_ce is a pseudo-label CE ablation",
+        help="Table 1 uses hard_ce with one-hot pixel anchors. soft_kl uses the full pixel distributions.",
     )
-    parser.add_argument("--consistency-temperature", type=float, default=1.0)
+    parser.add_argument("--fate-temperature", type=float, default=1.0)
     parser.add_argument(
         "--pseudo-entropy-threshold",
         type=float,
@@ -1482,7 +1481,7 @@ def parse_args():
     )
     parser.add_argument("--max-batches", type=int, default=0)
     parser.add_argument("--seed", type=int, default=2021)
-    return parser.parse_args()
+    return parse_tta_args(parser, "segmentation")
 
 
 def main():
@@ -1503,14 +1502,14 @@ def main():
     if args.eata_fisher_alpha < 0:
         raise ValueError("--eata-fisher-alpha must be non-negative")
     if (
-        args.method in ("consistency", "eata-c")
+        args.method == "fate"
         and args.batch_size == 1
         and args.drop_path_rate > 0
-        and not args.consistency_independent_drop_path
+        and not args.fate_independent_drop_path
     ):
         raise ValueError(
             "DINOv3 fixed-count sample drop is inactive at batch size one. "
-            "Use --consistency-independent-drop-path for segmentation consistency TTA."
+            "Use --fate-independent-drop-path for segmentation FATE."
         )
     os.makedirs(args.output_dir, exist_ok=True)
     torch.manual_seed(args.seed)
@@ -1518,7 +1517,8 @@ def main():
     print(
         f"Eval mode: {args.eval_mode} | size: {tuple(args.eval_size)} | stride: {tuple(args.eval_stride)}"
     )
-    print(f"TTA loss: method={args.method} | consistency_loss={args.consistency_loss}")
+    if args.method == "fate":
+        print(f"FATE loss: {args.fate_loss}")
     if args.pseudo_entropy_threshold > 0:
         print(f"Pseudo-label entropy threshold: {args.pseudo_entropy_threshold}")
 
@@ -1538,7 +1538,7 @@ def main():
     eata_fisher_metadata = None
     sar_param_names = None
     spa_param_names = None
-    consistency_param_names = None
+    fate_param_names = None
     optimizer = None
     if args.eata_margin_e0 < 0:
         args.eata_margin_e0 = 0.4 * math.log(args.num_classes)
@@ -1597,20 +1597,20 @@ def main():
             "SPA params preview:",
             ", ".join(spa_param_names[:12]) + (" ..." if len(spa_param_names) > 12 else ""),
         )
-    elif args.method in ("consistency", "eata-c"):
-        consistency_params, consistency_param_names = collect_consistency_params(
+    elif args.method == "fate":
+        fate_params, fate_param_names = collect_fate_params(
             model,
-            independent_drop_path=args.consistency_independent_drop_path,
+            independent_drop_path=args.fate_independent_drop_path,
         )
         optimizer = torch.optim.SGD(
-            consistency_params,
-            lr=args.consistency_lr,
-            momentum=args.consistency_momentum,
+            fate_params,
+            lr=args.fate_lr,
+            momentum=args.fate_momentum,
         )
-        print(f"Consistency trainable tensors: {len(consistency_params)}")
+        print(f"FATE trainable tensors: {len(fate_params)}")
         print(
-            "Consistency params preview:",
-            ", ".join(consistency_param_names[:12]) + (" ..." if len(consistency_param_names) > 12 else ""),
+            "FATE params preview:",
+            ", ".join(fate_param_names[:12]) + (" ..." if len(fate_param_names) > 12 else ""),
         )
     else:
         model.eval()
@@ -1667,15 +1667,15 @@ def main():
                         lr=args.spa_lr,
                         betas=tuple(args.spa_betas),
                     )
-                elif args.method in ("consistency", "eata-c"):
-                    consistency_params, _ = collect_consistency_params(
+                elif args.method == "fate":
+                    fate_params, _ = collect_fate_params(
                         model,
-                        independent_drop_path=args.consistency_independent_drop_path,
+                        independent_drop_path=args.fate_independent_drop_path,
                     )
                     optimizer = torch.optim.SGD(
-                        consistency_params,
-                        lr=args.consistency_lr,
-                        momentum=args.consistency_momentum,
+                        fate_params,
+                        lr=args.fate_lr,
+                        momentum=args.fate_momentum,
                     )
 
             dataset, loader = make_segmentation_loader(args, condition)
@@ -1724,10 +1724,8 @@ def main():
                 msg += f" | sar_pseudo_ce {metrics['sar_pseudo_ce']:.4f}"
             if "spa_loss" in metrics:
                 msg += f" | spa_loss {metrics['spa_loss']:.4f}"
-            if "consistency_kl" in metrics:
-                msg += f" | consistency_kl {metrics['consistency_kl']:.4f}"
-            if "consistency_loss" in metrics:
-                msg += f" | consistency_{metrics.get('consistency_loss_name', 'loss')} {metrics['consistency_loss']:.4f}"
+            if "fate_loss" in metrics:
+                msg += f" | fate_{metrics.get('fate_loss_name', 'loss')} {metrics['fate_loss']:.4f}"
             print(msg)
 
     final_revisit = args.revisits
@@ -1758,7 +1756,7 @@ def main():
         }
         if args.method == "spa"
         else None,
-        "consistency_param_names": consistency_param_names,
+        "fate_param_names": fate_param_names,
         "records": all_results,
         "final_revisit": {
             "mean_mIoU": mean_miou,

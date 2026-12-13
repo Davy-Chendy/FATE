@@ -153,7 +153,7 @@ def collect_norm_affine_params(
             params.append(param)
             names.append(f"{module_name}.{param_name}" if module_name else param_name)
     if not params:
-        raise RuntimeError("No norm affine parameters found for Soft-KL")
+        raise RuntimeError("No normalization affine parameters found")
     return params, names
 
 
@@ -263,7 +263,7 @@ class DepthAdapter:
         self.params, self.param_names = configure_norm_adaptation(
             self.model, getattr(self.args, "adaptation_scope", "all_norm")
         )
-        if self.args.method == "soft_kl":
+        if self.args.method == "fate":
             self.independent_drop_modules = enable_independent_sample_drop(self.model)
         if self.args.method in {"sar", "sar_fallback"}:
             self.optimizer = SAMLite(
@@ -295,7 +295,7 @@ class DepthAdapter:
             self.model.eval()
             return
         configure_norm_adaptation(self.model, getattr(self.args, "adaptation_scope", "all_norm"))
-        if self.args.method == "soft_kl":
+        if self.args.method == "fate":
             enable_independent_sample_drop(self.model)
         assert self.optimizer is not None and self.optimizer_state is not None
         self.optimizer.load_state_dict(self.optimizer_state)
@@ -346,8 +346,8 @@ class DepthAdapter:
                 output = self._sar_step(images)
             elif self.args.method == "sar_fallback":
                 output = self._sar_fallback_step(images)
-            elif self.args.method == "soft_kl":
-                output = self._soft_kl_step(images, spatial_support=spatial_support)
+            elif self.args.method == "fate":
+                output = self._fate_step(images, spatial_support=spatial_support)
             elif self.args.method == "spa":
                 output = self._spa_step(images)
             else:
@@ -546,9 +546,7 @@ class DepthAdapter:
         return scores.detach()
 
     @torch.enable_grad()
-    def _soft_kl_step(
-        self, images: torch.Tensor, spatial_support: torch.Tensor | None = None
-    ) -> torch.Tensor:
+    def _fate_step(self, images: torch.Tensor, spatial_support: torch.Tensor | None = None) -> torch.Tensor:
         assert self.optimizer is not None
         soft_kl_space = getattr(self.args, "soft_kl_space", "decoder_native")
         self.model.eval()
@@ -643,7 +641,7 @@ class DepthAdapter:
             "updates": updates,
             "mean_adaptation_loss": self.diagnostics["adaptation_loss_sum"] / updates if updates else None,
             "mean_kl": self.diagnostics["kl_sum"] / updates
-            if updates and self.args.method == "soft_kl"
+            if updates and self.args.method == "fate"
             else None,
             "mean_spa_metric_depth_l1": (
                 self.diagnostics["adaptation_loss_sum"] / updates

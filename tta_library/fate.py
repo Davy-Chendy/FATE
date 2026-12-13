@@ -38,20 +38,20 @@ def collect_params(model):
 
 def logits(model, images):
     """Read one class distribution per image, with shape [batch, classes]."""
-    if hasattr(model, "forward_consistency_logits"):
-        output = model.forward_consistency_logits(images)
+    if hasattr(model, "forward_fate_logits"):
+        output = model.forward_fate_logits(images)
         return output[0] if isinstance(output, tuple) else output
     tokens = model.backbone.forward_features(images)
     return model.probe(tokens["x_norm_clstoken"])
 
 
-def consistency_loss(probe, anchor):
+def fate_loss(probe, anchor):
     """Forward KL from the fixed full-path distribution to the sampled path."""
     return F.kl_div(probe.log_softmax(dim=1), anchor.softmax(dim=1).detach(), reduction="batchmean")
 
 
-class ConsistencyTTA(nn.Module):
-    """Carry model parameters and optimizer momentum through one unlabeled stream."""
+class FATE(nn.Module):
+    """FATE (Algorithm 1). Predict with the full path, then update on a sampled path."""
 
     def __init__(self, model, optimizer, *, save_initial_state=False):
         super().__init__()
@@ -72,7 +72,7 @@ class ConsistencyTTA(nn.Module):
         # Lines 10–11. Sample a path on the same input and compare class logits.
         self.model.train()
         probe = logits(self.model, images)
-        loss = consistency_loss(probe, anchor)
+        loss = fate_loss(probe, anchor)
 
         # Line 12. The new parameters take effect on the next batch.
         loss.backward()

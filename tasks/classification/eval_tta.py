@@ -3,24 +3,22 @@
 import argparse
 import copy
 import json
+import math
 import os
+import time
 import warnings
 from pathlib import Path
 
-import torch
-
-warnings.filterwarnings("ignore")
-import math
-import time
-
 import numpy as np
+import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
 from datasets.imagenet_c_dataset import prepare_test_data
 from models.dinov3_classifier import DinoV3Classifier
 from models.vfm_classifier import SUPPORTED_VFMS, VFMImageNetClassifier
-from tta_library import consistency, eata, sar, spa, tent
+from tasks.cli import parse_tta_args
+from tta_library import eata, fate, sar, spa, tent
 from tta_library.sam import SAM
 from utils.logger import get_logger
 from utils.metrics import AverageMeter, ECELoss, ProgressMeter, accuracy
@@ -35,7 +33,7 @@ def get_args():
     parser.add_argument("--output", default="./dinov3_results", help="Log directory")
     parser.add_argument("--model", default="dinov3", type=str, help="dinov3")
     parser.add_argument(
-        "--method", default="tent", type=str, help="no_adapt, tent, eata, sar, spa, consistency"
+        "--method", default="tent", choices=("no_adapt", "tent", "eata", "sar", "spa", "fate")
     )
     parser.add_argument(
         "--exp_type",
@@ -133,21 +131,19 @@ def get_args():
         help="neutral VFM source checkpoint bundle for non-DINOv3 classifiers",
     )
     parser.add_argument(
-        "--consistency_lr",
-        "--consistency-lr",
-        dest="consistency_lr",
+        "--fate-lr",
         default=-1.0,
         type=float,
-        help="SGD lr for consistency TTA; negative keeps legacy (0.01 / 64) * batch_size",
+        help="FATE learning rate (default: 0.01 * batch_size / 64)",
     )
     parser.add_argument(
-        "--consistency-momentum",
+        "--fate-momentum",
         default=0.9,
         type=float,
-        help="SGD momentum for consistency TTA",
+        help="FATE SGD momentum",
     )
     parser.add_argument(
-        "--consistency-independent-drop-path",
+        "--fate-independent-drop-path",
         action="store_true",
         help="use per-sample Bernoulli stochastic depth; required for a real drop-path signal at batch size one",
     )
@@ -198,7 +194,7 @@ def get_args():
         type=int,
         help="maximum trace records per stream; 0 means no limit",
     )
-    return parser.parse_args()
+    return parse_tta_args(parser, "classification")
 
 
 def resolve_corruptions(spec, common_corruptions):
@@ -571,6 +567,7 @@ def prepare_evaluation_streams(args, selected_corruptions, logger):
 
 
 if __name__ == "__main__":
+    warnings.filterwarnings("ignore")
     args = get_args()
     if not os.path.exists(args.output):  # and args.local_rank == 0
         os.makedirs(args.output, exist_ok=True)
@@ -623,12 +620,12 @@ if __name__ == "__main__":
     if (
         args.exp_type == "bs1"
         and args.model == "dinov3"
-        and args.method == "consistency"
-        and not args.consistency_independent_drop_path
+        and args.method == "fate"
+        and not args.fate_independent_drop_path
     ):
         raise ValueError(
             "DINOv3 fixed-count sample drop has no stochastic signal at batch size one. "
-            "Use --consistency-independent-drop-path for KL bs1 evaluation."
+            "Use --fate-independent-drop-path for FATE with batch size one."
         )
 
     streams = prepare_evaluation_streams(args, selected_corruptions, logger)
@@ -656,7 +653,7 @@ if __name__ == "__main__":
 
         if args.drop_path_rate >= 0:
             drop_path_rate = args.drop_path_rate
-        elif args.method == "consistency":
+        elif args.method == "fate":
             drop_path_rate = 0.1
         else:
             drop_path_rate = 0.0
@@ -785,28 +782,28 @@ if __name__ == "__main__":
                 model, optimizer, fishers, args.fisher_alpha, e_margin=args.e_margin, d_margin=args.d_margin
             )
 
-        elif args.method == "consistency":
-            model = consistency.configure_model(
+        elif args.method == "fate":
+            model = fate.configure_model(
                 model,
-                independent_drop_path=args.consistency_independent_drop_path,
+                independent_drop_path=args.fate_independent_drop_path,
             )
-            params, param_names = consistency.collect_params(model)
-            consistency_lr = args.consistency_lr if args.consistency_lr > 0 else (0.01 / 64) * bs
+            params, param_names = fate.collect_params(model)
+            args.lr = args.fate_lr if args.fate_lr > 0 else (0.01 / 64) * bs
             logger.info(
-                "Consistency params: lr=%s momentum=%s independent_drop_path=%s "
+                "FATE params: lr=%s momentum=%s independent_drop_path=%s "
                 "prediction_path=full anchor_mode=%s stopgrad_anchor=%s loss=teacher_student_kl",
-                consistency_lr,
-                args.consistency_momentum,
-                args.consistency_independent_drop_path,
+                args.lr,
+                args.fate_momentum,
+                args.fate_independent_drop_path,
                 "full",
                 True,
             )
             optimizer = torch.optim.SGD(
                 params,
-                consistency_lr,
-                momentum=args.consistency_momentum,
+                args.lr,
+                momentum=args.fate_momentum,
             )
-            model = consistency.ConsistencyTTA(model, optimizer)
+            model = fate.FATE(model, optimizer)
 
         trace_reference_params = None
         if args.analysis_trace_path is not None:
@@ -878,12 +875,12 @@ if __name__ == "__main__":
         "full_checkpoint": args.full_ckpt,
         "source_checkpoint": args.source_ckpt,
         "model": args.model,
-        "consistency_lr": args.consistency_lr,
-        "consistency_momentum": args.consistency_momentum,
-        "consistency_independent_drop_path": args.consistency_independent_drop_path,
-        "consistency_anchor_mode": "full",
-        "consistency_stopgrad_anchor": True,
-        "consistency_prediction_path": "full",
+        "fate_lr": args.fate_lr,
+        "fate_momentum": args.fate_momentum,
+        "fate_independent_drop_path": args.fate_independent_drop_path,
+        "fate_anchor_mode": "full",
+        "fate_stopgrad_anchor": True,
+        "fate_prediction_path": "full",
         "baseline_lr": args.baseline_lr,
         "baseline_momentum": args.baseline_momentum,
         "effective_lrs": effective_lrs,

@@ -26,6 +26,7 @@ from PIL import Image
 from torch.utils.data import DataLoader, Dataset
 from torchvision import transforms as T
 
+from tasks.cli import parse_tta_args
 from tasks.depth.eata_fisher import ewc_loss, load_eata_fisher
 from tta_library.spa import (
     gaussian_noise_view,
@@ -84,24 +85,22 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument(
         "--method",
-        choices=["no_adapt", "tent", "eata", "eata_fisher_fallback", "sar", "sar_fallback", "kl", "spa"],
+        choices=["no_adapt", "tent", "eata", "eata_fisher_fallback", "sar", "sar_fallback", "fate", "spa"],
         required=True,
     )
     parser.add_argument(
-        "--kl-independent-drop-path",
-        "--consistency-independent-drop-path",
-        dest="kl_independent_drop_path",
+        "--fate-independent-drop-path",
         action="store_true",
         help="use independent Bernoulli sample drop so stochastic depth remains active at batch size one",
     )
     parser.add_argument(
-        "--consistency-anchor-mode",
+        "--fate-anchor-mode",
         choices=["full", "stochastic"],
         default="full",
-        help="anchor path used by KL; full preserves the main-table FATE protocol",
+        help="FATE anchor path (Table 1 uses the full path)",
     )
     parser.add_argument(
-        "--consistency-anchor-requires-grad",
+        "--fate-anchor-requires-grad",
         action="store_true",
         help="allow gradients through the anchor branch; default preserves stop-gradient",
     )
@@ -132,7 +131,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--spa-regression-weight", type=float, default=0.01)
     parser.add_argument("--eval-log-interval", type=int, default=500)
     parser.add_argument("--no-save-per-sample", action="store_true")
-    return parser.parse_args()
+    return parse_tta_args(parser, "depth")
 
 
 def setup_dinov3(args: argparse.Namespace):
@@ -522,7 +521,7 @@ class DepthAdapter:
             return
         params, names = configure_adaptation_model(self.model, self.method)
         self.params = params
-        if self.method == "kl" and getattr(self.args, "kl_independent_drop_path", False):
+        if self.method == "fate" and getattr(self.args, "fate_independent_drop_path", False):
             enabled = enable_independent_sample_drop(self.model)
             print(f"Enabled independent sample drop in {enabled} DINOv3 blocks", flush=True)
         if self.method in {"sar", "sar_fallback"}:
@@ -573,8 +572,8 @@ class DepthAdapter:
                 out = self._sar_step(images)
             elif self.method == "sar_fallback":
                 out = self._sar_fallback_step(images)
-            elif self.method == "kl":
-                out = self._kl_step(images)
+            elif self.method == "fate":
+                out = self._fate_step(images)
             elif self.method == "spa":
                 out = self._spa_step(images)
             else:
@@ -774,18 +773,18 @@ class DepthAdapter:
 
     @torch.enable_grad()
     # Equation (4) compares depth-bin probabilities before metric decoding.
-    def _kl_step(self, images: torch.Tensor) -> torch.Tensor:
+    def _fate_step(self, images: torch.Tensor) -> torch.Tensor:
         assert self.optimizer is not None
         self.model.eval()
-        stopgrad_anchor = not self.args.consistency_anchor_requires_grad
-        if self.args.consistency_anchor_mode == "full":
+        stopgrad_anchor = not self.args.fate_anchor_requires_grad
+        if self.args.fate_anchor_mode == "full":
             if stopgrad_anchor:
                 with torch.no_grad():
                     anchor_logits = forward_logits(self.model, images)
             else:
                 anchor_logits = forward_logits(self.model, images)
             prediction_logits = anchor_logits
-        elif self.args.consistency_anchor_mode == "stochastic":
+        elif self.args.fate_anchor_mode == "stochastic":
             with torch.no_grad():
                 prediction_logits = forward_logits(self.model, images)
             self.model.train()
@@ -796,7 +795,7 @@ class DepthAdapter:
             else:
                 anchor_logits = forward_logits(self.model, images)
         else:
-            raise ValueError(f"Unknown consistency anchor mode: {self.args.consistency_anchor_mode}")
+            raise ValueError(f"Unknown FATE anchor mode: {self.args.fate_anchor_mode}")
         before = self._snapshot_params()
         self.model.train()
         keep_batchnorm_eval(self.model)
@@ -854,7 +853,7 @@ class DepthAdapter:
         return {
             "num_updates": len(self.losses),
             "mean_adaptation_loss": float(np.mean(self.losses)) if self.losses else None,
-            "mean_soft_kl": float(np.mean(self.losses)) if self.losses and self.method == "kl" else None,
+            "mean_soft_kl": float(np.mean(self.losses)) if self.losses and self.method == "fate" else None,
             "mean_spa_metric_depth_l1": float(np.mean(self.losses))
             if self.losses and self.method == "spa"
             else None,
@@ -976,9 +975,9 @@ def main() -> int:
                 "batch_size": args.batch_size,
                 "lr": args.lr,
                 "drop_path_rate": args.drop_path_rate,
-                "kl_independent_drop_path": args.kl_independent_drop_path,
-                "consistency_anchor_mode": args.consistency_anchor_mode,
-                "consistency_stopgrad_anchor": not args.consistency_anchor_requires_grad,
+                "fate_independent_drop_path": args.fate_independent_drop_path,
+                "fate_anchor_mode": args.fate_anchor_mode,
+                "fate_stopgrad_anchor": not args.fate_anchor_requires_grad,
                 "prediction_timing": "online_prequential",
                 "kl_direction": args.kl_direction,
                 "num_adapt_params": sum(p.numel() for p in depther.parameters() if p.requires_grad),
@@ -1018,9 +1017,9 @@ def main() -> int:
         "method": args.method,
         "prediction_timing": "online_prequential",
         "kl_direction": args.kl_direction,
-        "kl_independent_drop_path": args.kl_independent_drop_path,
-        "consistency_anchor_mode": args.consistency_anchor_mode,
-        "consistency_stopgrad_anchor": not args.consistency_anchor_requires_grad,
+        "fate_independent_drop_path": args.fate_independent_drop_path,
+        "fate_anchor_mode": args.fate_anchor_mode,
+        "fate_stopgrad_anchor": not args.fate_anchor_requires_grad,
         "soft_kl_probability": "task_native_linear_relu_plus_0.1",
         "baseline_entropy_probability": "task_native_linear_relu_plus_0.1",
         "spa_protocol": {

@@ -4,7 +4,7 @@ import torch
 from torch import nn
 from torchvision.ops import StochasticDepth
 
-from tta_library.consistency import ConsistencyTTA, collect_params, configure_model
+from tta_library.fate import FATE, collect_params, configure_model
 
 
 class TinyClassifier(nn.Module):
@@ -17,7 +17,7 @@ class TinyClassifier(nn.Module):
     def forward(self, x):
         return self.head(self.norm(x + self.branch(x)))
 
-    def forward_consistency_logits(self, x):
+    def forward_fate_logits(self, x):
         return self(x)
 
 
@@ -26,7 +26,7 @@ def example():
     model = configure_model(TinyClassifier())
     params, names = collect_params(model)
     optimizer = torch.optim.SGD(params, lr=0.05, momentum=0.9)
-    adapter = ConsistencyTTA(model, optimizer, save_initial_state=True)
+    adapter = FATE(model, optimizer, save_initial_state=True)
     batch = torch.randn(16, 8)
     with torch.no_grad():
         before = model.eval()(batch)

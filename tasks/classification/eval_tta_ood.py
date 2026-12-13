@@ -17,7 +17,8 @@ from datasets.imagenet_ood_dataset import IMAGENET_TRANSFORM, MappedImageFolder,
 from models.dinov3_classifier import DinoV3Classifier
 from models.vfm_classifier import SUPPORTED_VFMS, VFMImageNetClassifier
 from tasks.classification.eval_tta import validate
-from tta_library import consistency, eata, sar, spa, tent
+from tasks.cli import parse_tta_args
+from tta_library import eata, fate, sar, spa, tent
 from tta_library.sam import SAM
 
 DATASETS = {
@@ -38,7 +39,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--resize-interpolation", choices=("bilinear", "bicubic"), default="bicubic")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument(
-        "--method", choices=("no_adapt", "tent", "eata", "sar", "spa", "consistency"), required=True
+        "--method", choices=("no_adapt", "tent", "eata", "sar", "spa", "fate"), required=True
     )
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--workers", type=int, default=8)
@@ -59,13 +60,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--spa-alpha", type=float, default=0.2)
     parser.add_argument("--spa-mask-ratio", type=float, default=0.2)
     parser.add_argument("--spa-gamma", type=float, default=0.4)
-    return parser.parse_args()
+    return parse_tta_args(parser, "classification")
 
 
 def method_lr(args: argparse.Namespace) -> float:
     if args.lr > 0:
         return args.lr
-    if args.method == "consistency":
+    if args.method == "fate":
         return 1e-2
     if args.method == "spa":
         return args.spa_norm_lr
@@ -76,7 +77,7 @@ def build_model(args: argparse.Namespace):
     if args.drop_path_rate >= 0:
         drop_path_rate = args.drop_path_rate
     else:
-        drop_path_rate = 0.1 if args.method == "consistency" else 0.0
+        drop_path_rate = 0.1 if args.method == "fate" else 0.0
     if args.model == "dinov3":
         if args.full_ckpt is None:
             raise ValueError("--full-ckpt is required for model=dinov3")
@@ -126,11 +127,11 @@ def build_model(args: argparse.Namespace):
             momentum=args.spa_momentum,
         )
         return wrapped, lr, drop_path_rate, len(wrapped.param_names)
-    if args.method == "consistency":
-        model = consistency.configure_model(model)
-        params, names = consistency.collect_params(model)
+    if args.method == "fate":
+        model = fate.configure_model(model)
+        params, names = fate.collect_params(model)
         optimizer = torch.optim.SGD(params, lr=lr, momentum=0.9)
-        wrapped = consistency.ConsistencyTTA(model, optimizer)
+        wrapped = fate.FATE(model, optimizer)
         return wrapped, lr, drop_path_rate, len(names)
     if args.method == "eata":
         model = eata.configure_model(model)

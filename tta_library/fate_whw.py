@@ -21,9 +21,9 @@ from tasks.detection2d.eval_tta import (
 from tasks.detection2d.eval_whw import WHWOnlineAdapter, _norm
 from tasks.detection2d.whw_features import WHW_LOGICAL_BS4_FORWARD
 
-WHW_FATE_METHOD = "WHW_FATE_LOSS"
-WHW_FATE_PROTOCOL_VERSION = "det_whw_fate_categorical_adapter_bs4_w05_sel500_v1"
-WHW_FATE_LOSS_COMPOSITION = "0.5_whw_image_plus_object_alignment_plus_0.5_paper_fate_categorical_soft_kl"
+FATE_WHW_METHOD = "fate+whw"
+FATE_WHW_PROTOCOL_VERSION = "det_whw_fate_categorical_adapter_bs4_w05_sel500_v1"
+FATE_WHW_LOSS_COMPOSITION = "0.5_whw_image_plus_object_alignment_plus_0.5_paper_fate_categorical_soft_kl"
 WHW_WEIGHT = 0.5
 FATE_WEIGHT = 0.5
 FATE_SCORE_THRESHOLD = 0.001
@@ -64,7 +64,7 @@ def logical_batch_categorical_soft_kl(
     """
 
     if not images:
-        raise ValueError("WHW+FATE requires a non-empty logical image batch")
+        raise ValueError("FATE+WHW requires a non-empty logical image batch")
     if score_threshold < 0:
         raise ValueError("score_threshold must be non-negative")
     if max_anchors_per_image <= 0:
@@ -95,7 +95,7 @@ def logical_batch_categorical_soft_kl(
             student_logits = _flat_cls_logits(student_outputs)[selected_indices]
             if student_logits.shape != teacher_logits.shape:
                 raise RuntimeError(
-                    "WHW+FATE teacher/student dense-logit shape mismatch: "
+                    "FATE+WHW teacher/student dense-logit shape mismatch: "
                     f"{tuple(teacher_logits.shape)} != {tuple(student_logits.shape)}"
                 )
             student_chunks.append(student_logits)
@@ -111,11 +111,11 @@ def logical_batch_categorical_soft_kl(
     teacher = torch.cat(teacher_chunks, dim=0)
     loss = detection_soft_kl_loss(student, teacher, "categorical")
     if not bool(torch.isfinite(loss).item()):
-        raise FloatingPointError(f"non-finite WHW+FATE categorical loss: {float(loss.detach())}")
+        raise FloatingPointError(f"non-finite FATE+WHW categorical loss: {float(loss.detach())}")
     return loss, int(student.shape[0])
 
 
-class WHWFATEOnlineAdapter(WHWOnlineAdapter):
+class FATEWHWOnlineAdapter(WHWOnlineAdapter):
     """WHW full-accuracy adapters with the main-table FATE loss."""
 
     def reset(self) -> None:
@@ -154,10 +154,10 @@ class WHWFATEOnlineAdapter(WHWOnlineAdapter):
                 **stats,
                 "fate_loss": 0.0,
                 "fate_selected_anchors": 0,
-                "method": WHW_FATE_METHOD,
+                "method": FATE_WHW_METHOD,
             }
         if self.model.training:
-            raise RuntimeError("WHW+FATE must enter each logical batch in eval mode")
+            raise RuntimeError("FATE+WHW must enter each logical batch in eval mode")
 
         before = [parameter.detach().clone() for parameter in self.parameters]
         self.optimizer.zero_grad(set_to_none=True)
@@ -200,7 +200,7 @@ class WHWFATEOnlineAdapter(WHWOnlineAdapter):
         for name, value in (
             ("WHW alignment", whw_loss),
             ("categorical FATE", fate_loss),
-            ("weighted WHW+FATE total", total_loss),
+            ("weighted FATE+WHW total", total_loss),
         ):
             if not bool(torch.isfinite(value).item()):
                 raise FloatingPointError(f"non-finite {name}: {float(value.detach())}")
@@ -229,10 +229,10 @@ class WHWFATEOnlineAdapter(WHWOnlineAdapter):
         )
         if updated and (grad_norm <= 0.0 or update_norm <= 0.0):
             raise RuntimeError(
-                f"WHW+FATE update gate failed: grad_norm={grad_norm} update_norm={update_norm}"
+                f"FATE+WHW update gate failed: grad_norm={grad_norm} update_norm={update_norm}"
             )
         if self.model.training:
-            raise RuntimeError("WHW+FATE did not restore the detector to eval mode")
+            raise RuntimeError("FATE+WHW did not restore the detector to eval mode")
         self.controller.assert_trainable_scope()
         return batch.detections, {
             **alignment_stats,
@@ -253,5 +253,5 @@ class WHWFATEOnlineAdapter(WHWOnlineAdapter):
             "logical_batch_size": batch.batch_size,
             "prediction_forward": WHW_LOGICAL_BS4_FORWARD,
             "adaptation_forward": WHW_LOGICAL_BS4_FORWARD,
-            "method": WHW_FATE_METHOD,
+            "method": FATE_WHW_METHOD,
         }

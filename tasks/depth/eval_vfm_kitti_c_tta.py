@@ -18,9 +18,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from tasks.cli import parse_tta_args
 from tasks.depth.eval_dinov3_kitti_c_tta import (
     ALL_CORRUPTIONS,
     METRIC_KEYS,
@@ -44,6 +45,8 @@ from tasks.depth.eval_vfm_tta import (
     load_vfm_depth_model,
 )
 
+ROOT = Path(__file__).resolve().parents[2]
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -62,7 +65,7 @@ def parse_args() -> argparse.Namespace:
         "--method",
         choices=(
             "no_adapt",
-            "soft_kl",
+            "fate",
             "tent",
             "eata",
             "eata_fisher_fallback",
@@ -107,7 +110,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--eval-log-interval", type=int, default=40)
     parser.add_argument("--no-save-per-sample", action="store_true")
     parser.add_argument("--audit-only", action="store_true")
-    return parser.parse_args()
+    return parse_tta_args(parser, "depth")
 
 
 def write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -177,12 +180,12 @@ class TaskNativeDepthAdapter:
                 return self.model.forward_logits(images).float()
         output = None
         for _ in range(self.args.steps):
-            output = self._soft_kl_step(images)
+            output = self._fate_step(images)
         assert output is not None
         return output
 
     @torch.enable_grad()
-    def _soft_kl_step(self, images: torch.Tensor) -> torch.Tensor:
+    def _fate_step(self, images: torch.Tensor) -> torch.Tensor:
         assert self.optimizer is not None
         self.model.eval()
         with torch.no_grad():

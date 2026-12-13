@@ -18,6 +18,7 @@ from PIL import Image
 from torch.utils.data import DataLoader, Dataset
 from torchvision import transforms as T
 
+from tasks.cli import parse_tta_args
 from tasks.depth.dinov3_kitti import (
     DepthAdapter,
     build_depther,
@@ -72,7 +73,7 @@ def parse_args() -> argparse.Namespace:
         "--method",
         choices=(
             "no_adapt",
-            "soft_kl",
+            "fate",
             "tent",
             "eata",
             "eata_fisher_fallback",
@@ -147,7 +148,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--eval-log-interval", type=int, default=40)
     parser.add_argument("--no-save-per-sample", action="store_true")
     parser.add_argument("--audit-only", action="store_true")
-    return parser.parse_args()
+    return parse_tta_args(parser, "depth")
 
 
 def write_json(path: Path, payload: dict[str, Any]) -> None:

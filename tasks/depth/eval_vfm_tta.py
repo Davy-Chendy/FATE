@@ -21,10 +21,11 @@ from PIL import Image
 from torch.utils.data import DataLoader, Dataset
 from torchvision import transforms as T
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from models.vfm_depth import VFMDepthModel
+from tasks.cli import parse_tta_args
 from tasks.depth.eata_fisher import ewc_loss, load_eata_fisher
 from tta_library.spa import (
     gaussian_noise_view,
@@ -32,6 +33,7 @@ from tta_library.spa import (
     metric_depth_l1_loss,
 )
 
+ROOT = Path(__file__).resolve().parents[2]
 NORM_TYPES = (nn.BatchNorm2d, nn.SyncBatchNorm, nn.GroupNorm, nn.LayerNorm)
 DEFAULT_DEGRADE6 = (
     "contrast",
@@ -325,7 +327,7 @@ class SAMLite(torch.optim.Optimizer):
 class DepthAdapter:
     def __init__(self, model: VFMDepthModel, method: str, args: argparse.Namespace):
         self.model = model
-        self.method = "soft_kl" if method == "kl" else method
+        self.method = method
         self.args = args
         self.source_state = copy.deepcopy(model.state_dict())
         self.optimizer = None
@@ -444,8 +446,8 @@ class DepthAdapter:
                 out = self._sar_step(images)
             elif self.method == "sar_fallback":
                 out = self._sar_fallback_step(images)
-            elif self.method == "soft_kl":
-                out = self._kl_step(images)
+            elif self.method == "fate":
+                out = self._fate_step(images)
             elif self.method == "spa":
                 out = self._spa_step(images)
             else:
@@ -645,7 +647,7 @@ class DepthAdapter:
 
     @torch.enable_grad()
     # Equation (4) compares depth-bin probabilities before metric decoding.
-    def _kl_step(self, images: torch.Tensor) -> torch.Tensor:
+    def _fate_step(self, images: torch.Tensor) -> torch.Tensor:
         assert self.optimizer is not None
         self.model.eval()
         with torch.no_grad():
@@ -723,9 +725,7 @@ class DepthAdapter:
         return {
             "num_updates": len(self.losses),
             "mean_adaptation_loss": float(np.mean(self.losses)) if self.losses else None,
-            "mean_soft_kl": float(np.mean(self.losses))
-            if self.losses and self.method == "soft_kl"
-            else None,
+            "mean_soft_kl": float(np.mean(self.losses)) if self.losses and self.method == "fate" else None,
             "mean_spa_metric_depth_l1": float(np.mean(self.losses))
             if self.losses and self.method == "spa"
             else None,
@@ -1180,8 +1180,7 @@ def parse_args() -> argparse.Namespace:
             "eata_fisher_fallback",
             "sar",
             "sar_fallback",
-            "kl",
-            "soft_kl",
+            "fate",
             "spa",
         ],
     )
@@ -1221,7 +1220,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--kl-direction", choices=["teacher_to_student", "student_to_teacher"], default="teacher_to_student"
     )
-    parser.add_argument("--kl-independent-drop-path", action="store_true")
+    parser.add_argument("--fate-independent-drop-path", action="store_true")
     parser.add_argument("--depth-kl-space", choices=["prob", "depth_weighted_prob"], default="prob")
     parser.add_argument("--eata-margin", type=float, default=-1.0)
     parser.add_argument("--eata-d-margin", type=float, default=0.05)
@@ -1238,7 +1237,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-depth", type=float, default=10.0)
     parser.add_argument("--eval-log-interval", type=int, default=100)
     parser.add_argument("--no-save-per-sample", action="store_true")
-    return parser.parse_args()
+    return parse_tta_args(parser, "depth")
 
 
 def main() -> int:
@@ -1248,7 +1247,7 @@ def main() -> int:
     np.random.seed(args.seed)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     args.manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    method = "soft_kl" if args.method == "kl" else args.method
+    method = args.method
     if args.patch_multiple <= 0:
         args.patch_multiple = VFM_PATCH_MULTIPLE[args.vfm]
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -1290,7 +1289,7 @@ def main() -> int:
             "patch_multiple": args.patch_multiple,
             "kl_direction": args.kl_direction,
             "depth_kl_space": args.depth_kl_space,
-            "kl_independent_drop_path": bool(args.kl_independent_drop_path or method == "soft_kl"),
+            "fate_independent_drop_path": bool(args.fate_independent_drop_path or method == "fate"),
             "soft_kl_probability": f"task_native_{model.norm_strategy}",
             "baseline_entropy_probability": f"task_native_{model.norm_strategy}",
             "spa_protocol": {
@@ -1352,7 +1351,7 @@ def main() -> int:
             "online": True,
             "source_free": True,
             "no_target_labels": True,
-            "kl_independent_drop_path": bool(args.kl_independent_drop_path or method == "soft_kl"),
+            "fate_independent_drop_path": bool(args.fate_independent_drop_path or method == "fate"),
             "depth_kl_space": args.depth_kl_space,
             "metrics": {
                 "abs_rel": result["mean"].get("abs_rel"),

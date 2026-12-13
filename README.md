@@ -13,7 +13,7 @@
   <a href="#citation">Citation</a></p>
 </div>
 
-FATE finetunes a vision backbone and its task head with stochastic depth. At test time, the full model predicts each batch. FATE uses that prediction to supervise a sampled path on the same images, updating only the normalization scales and shifts for the next batch.
+[FATE](tta_library/fate.py) finetunes a vision backbone and its task head with stochastic depth. At test time, the full model predicts each batch. FATE uses that prediction to supervise a sampled path on the same images, updating only the normalization scales and shifts for the next batch.
 
 ![Figure 1. FATE uses labeled examples during finetuning. At test time, the full path provides the anchor and a sampled path provides the probe for a source-free update.](assets/method.png)
 

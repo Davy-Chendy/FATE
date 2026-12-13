@@ -18,6 +18,7 @@ COMPLETION_SCHEMA_VERSION = "depth_mic_completion_v1"
 COMPLETION_MARKER = "DEPTH_MIC_COMPLETE_V1"
 MIC_IMPLEMENTATION_SOURCE_PATHS = (
     Path("tta_library/mic_depth.py"),
+    Path("tasks/cli.py"),
     Path("tasks/depth/mic_backends.py"),
     Path("tasks/depth/mic_gpu.py"),
     Path("tasks/depth/mic_provenance.py"),

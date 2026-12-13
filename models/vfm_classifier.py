@@ -89,7 +89,7 @@ def source_payload(vfm_id: str, source_ckpt: str | Path | None) -> dict[str, Any
 
 
 class VFMImageNetClassifier(nn.Module):
-    """ImageNet classifier wrapper with a common forward/consistency surface."""
+    """ImageNet classifier shared by FATE and the classification baselines."""
 
     def __init__(
         self,
@@ -261,14 +261,9 @@ class VFMImageNetClassifier(nn.Module):
             return self.probe(tokens)
         raise AssertionError(self.vfm_id)
 
-    def forward_consistency_logits(self, x: torch.Tensor):
-        """Return logits for full/stochastic path consistency.
-
-        The generic consistency implementation only requires logits. Patch-token
-        losses are intentionally left to task-specific models that expose them.
-        """
-
-        return self.forward(x), None
+    def forward_fate_logits(self, x: torch.Tensor):
+        """Read the class logits for either path in Algorithm 1."""
+        return self.forward(x)
 
     def drop_path_modules(self) -> list[tuple[str, float]]:
         modules = []

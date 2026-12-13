@@ -25,6 +25,7 @@ EXPECTED_STREAM_SAMPLE_IDS_SHA256 = {
 CODE_DEPENDENCIES = (
     "tta_library/hybrid_tta_provenance.py",
     "tta_library/hybrid_tta.py",
+    "tasks/cli.py",
     "tasks/segmentation/eval_hybrid_tta.py",
     "tasks/segmentation/eval_tta.py",
     "tasks/segmentation/train_source.py",
