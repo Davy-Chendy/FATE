@@ -5,8 +5,8 @@ Use the [data guide](data.md) to prepare the selected target. A run uses one GPU
 ## Choose a run
 
 ```bash
-python -m fate list --target imagenet-a
-python -m fate run --backbone dinov2 --target imagenet-a --smoke --download
+python -m fate list --target imagenet-r
+python -m fate run --backbone dinov3 --target imagenet-r --smoke --download
 python -m fate suite --backbone dinov2 --method fate --dry-run
 python -m fate suite --backbone dinov2 --method fate --download
 python -m fate report

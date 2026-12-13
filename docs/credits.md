@@ -18,4 +18,8 @@ FATE uses [DINOv3](https://github.com/facebookresearch/dinov3), [DINOv2](https:/
 - [MIC](../tta_library/mic_depth.py) follows Sójka et al., *Adaptive Monocular Depth Estimation with Masked Image Consistency*.
 - [WHW](../tta_library/whw.py) follows Yoo et al., *What, How, and When Should Object Detectors Update in Continually Changing Test Domains?*
 
-The [data guide](data.md) links each benchmark and its preparation instructions. The README illustration is AI-generated fan art of Saber, Rin Tohsaka and Sakura Matou from TYPE-MOON's *Fate/stay night*.
+The [data guide](data.md) links each benchmark and its preparation instructions.
+
+## Artwork
+
+The [method overview](../assets/method.png) is Figure 1 from the FATE paper. The README stickers are AI-generated fan art of Saber, Rin Tohsaka and Sakura Matou from TYPE-MOON's *Fate/stay night*.

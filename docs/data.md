@@ -6,7 +6,7 @@ Start with the target for your run. The [default paths](../configs/paths.toml) u
 cp configs/paths.toml configs/paths.local.toml
 ```
 
-For example, these settings put the dataset root in your home directory and point ImageNet-A at a subdirectory.
+These settings point the quick start at `~/datasets/imagenet-r/`.
 
 ```toml
 data = "~/datasets"
@@ -14,7 +14,7 @@ weights = "checkpoints/fate"
 output = "runs"
 
 [datasets]
-imagenet-a = "imagenet-a"
+imagenet-r = "imagenet-r"
 ```
 
 Paths inside `[datasets]` can also be absolute. The three top-level entries resolve from the repository root. Git ignores `configs/paths.local.toml`. Set `FATE_PATHS` to select another local TOML file.

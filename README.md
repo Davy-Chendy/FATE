@@ -4,18 +4,24 @@
   <p><strong>Finetuning Vision Foundation Models to Unleash the Unified Test-Time Learning Ability</strong></p>
   <p>Deyu Chen*, Guohao Chen*, Shuaicheng Niu*, Qing Du, Mingkui Tan<br>
   <strong>AAAI-27</strong> · * Equal contribution</p>
-  <p><a href="https://huggingface.co/Davy-Chendy/FATE">Checkpoints</a> ·
+  <p><a href="#quick-start">Quick start</a> ·
+  <a href="https://huggingface.co/Davy-Chendy/FATE">Checkpoints</a> ·
   <a href="docs/data.md">Data</a> ·
-  <a href="docs/method.md">Algorithm 1</a> ·
+  <a href="#reproduce-table-1">Table 1</a> ·
   <a href="docs/source.md">Source training</a> ·
+  <a href="docs/method.md">Algorithm 1</a> ·
   <a href="#citation">Citation</a></p>
 </div>
 
-FATE trains a backbone and task head with stochastic depth. At test time, the model predicts with its full path, then uses the same input to bring a sampled path closer to that prediction.
+FATE finetunes a vision backbone and its task head with stochastic depth. At test time, the full model predicts each batch. FATE uses that prediction to supervise a sampled path on the same images, updating only the normalization scales and shifts for the next batch.
 
-## Quick start
+![Figure 1. FATE uses labeled examples during finetuning. At test time, the full path provides the anchor and a sampled path provides the probe for a source-free update.](assets/method.png)
 
-Use Python 3.11 and a CUDA GPU for the benchmarks. The last command checks prediction, adaptation and reset on CPU.
+## <img src="assets/saber.png" width="56" align="middle" alt=""> Quick start
+
+On ImageNet-R, FATE improves the top-1 accuracy of DINOv3-B/16 from 56.76% to **71.06%** (Table 1).
+
+Use Python 3.11 and a CUDA GPU.
 
 ```bash
 git clone https://github.com/Davy-Chendy/FATE.git
@@ -23,24 +29,22 @@ cd FATE
 python3.11 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-python -m fate.smoke
+python -m scripts.setup_dinov3
 ```
 
-Extract [ImageNet-A](https://github.com/hendrycks/natural-adv-examples) into `data/imagenet-a/`, with one directory per synset, e.g. `data/imagenet-a/n01498041/`. For an existing dataset, set its [local path](docs/data.md).
+Extract the [ImageNet-R archive (2.2 GB)](https://people.eecs.berkeley.edu/~hendrycks/imagenet-r.tar) into `data/`, or [set the path to an existing `imagenet-r/` folder](docs/data.md).
 
 ```bash
-python -m fate run --backbone dinov2 --target imagenet-a --download
-python -m fate run --backbone dinov2 --target imagenet-a --method noadapt
+python -m fate run --backbone dinov3 --target imagenet-r --download
+python -m fate run --backbone dinov3 --target imagenet-r --method noadapt
 python -m fate report
 ```
 
-The first run downloads the DINOv2-B/14 classifier and verifies its SHA-256. Compare the two scores in `runs/table1/scores.tsv` with the paper's top-1 accuracy on 7,500 images.
+`runs/table1/scores.tsv` lists your NoAdapt and FATE scores on all 30,000 images.
 
-| Backbone | Target | NoAdapt | FATE |
-| --- | --- | ---: | ---: |
-| DINOv2-B/14 | ImageNet-A | 33.93% | **43.33%** |
+For a [CPU example](docs/method.md#check-one-update) with synthetic inputs, run `python -m fate.smoke`.
 
-## Reproduce Table 1
+## <img src="assets/rin.png" width="56" align="middle" alt=""> Reproduce Table 1
 
 [Browse all 308 settings](configs/table1.tsv) across `dinov3`, `dinov2`, `beit` and `ibot`. Each task includes NoAdapt, Tent, EATA, SAR, SPA and FATE.
 
@@ -51,7 +55,7 @@ The first run downloads the DINOv2-B/14 classifier and verifies its SHA-256. Com
 | Depth | `nyu-c`, `kitti-c` | `mic` | AbsRel ↓ |
 | Detection | `coco-c`, `coco-o`, `pascal-c` | `whw`, `fate+whw` | AP ↑ |
 
-For DINOv3, run `python -m scripts.setup_dinov3` once. Prepare the [data for your methods](docs/data.md), then select a single result or a group.
+Prepare the [data for your methods](docs/data.md), then run a single setting or a suite.
 
 ```bash
 python -m fate list --task detection --backbone dinov2
@@ -61,7 +65,7 @@ python -m fate suite --task segmentation --method fate --download
 
 `python -m fate suite --download` runs the full table. Add `--dry-run` to preview commands, or use `run --smoke` for a short check. See the [evaluation guide](docs/evaluation.md) for source statistics, run times and outputs.
 
-## Citation
+## <img src="assets/sakura.png" width="56" align="middle" alt=""> Citation
 
 ```bibtex
 @inproceedings{chen2027fate,
