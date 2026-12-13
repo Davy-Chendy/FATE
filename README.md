@@ -17,7 +17,7 @@ FATE finetunes a vision backbone and its task head with stochastic depth. At tes
 
 ![Figure 1. FATE uses labeled examples during finetuning. At test time, the full path provides the anchor and a sampled path provides the probe for a source-free update.](assets/method.png)
 
-## <img src="assets/saber.png" width="56" align="middle" alt=""> Quick start
+## <img src="assets/saber.png" width="56" hspace="4" align="middle" alt="">Quick start
 
 On ImageNet-R, FATE improves the top-1 accuracy of DINOv3-B/16 from 56.76% to **71.06%** (Table 1).
 
@@ -44,7 +44,7 @@ python -m fate report
 
 For a [CPU example](docs/method.md#check-one-update) with synthetic inputs, run `python -m fate.smoke`.
 
-## <img src="assets/rin.png" width="56" align="middle" alt=""> Reproduce Table 1
+## <img src="assets/rin.png" width="56" hspace="4" align="middle" alt="">Reproduce Table 1
 
 [Browse all 308 settings](configs/table1.tsv) across `dinov3`, `dinov2`, `beit` and `ibot`. Each task includes NoAdapt, Tent, EATA, SAR, SPA and FATE.
 
@@ -65,7 +65,7 @@ python -m fate suite --task segmentation --method fate --download
 
 `python -m fate suite --download` runs the full table. Add `--dry-run` to preview commands, or use `run --smoke` for a short check. See the [evaluation guide](docs/evaluation.md) for source statistics, run times and outputs.
 
-## <img src="assets/sakura.png" width="56" align="middle" alt=""> Citation
+## <img src="assets/sakura.png" width="56" hspace="4" align="middle" alt="">Citation
 
 ```bibtex
 @inproceedings{chen2027fate,
