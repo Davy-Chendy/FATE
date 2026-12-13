@@ -1,0 +1,26 @@
+# Copy this file to configs/paths.local.toml for machine-specific settings.
+# Relative dataset paths start at data. All other roots start at the repository.
+data = "data"
+weights = "checkpoints/fate"
+output = "runs"
+
+[datasets]
+imagenet = "ImageNet"
+imagenet-a = "imagenet-a"
+imagenet-r = "imagenet-r"
+imagenet-c = "imagenet-c"
+cityscapes = "segment-tta/cityscapes"
+cityscapes-c = "segment-tta/cityscapes-c"
+acdc = "segment-tta/acdc"
+wilddash2 = "segment-tta/wilddash2/public_v2p0"
+nyu = "NYU"
+nyu-c = "NYU-C"
+kitti-c = "robodepth-kitti-c/kitti_c"
+kitti-depth = "KITTI_DEPTH"
+kitti-raw = "KITTI_RAW"
+kitti-splits = "kitti_depth/bts"
+coco = "COCO2017"
+coco-c = "COCO-C"
+coco-o = "COCO-O/ood_coco"
+pascal = "pascal_voc/VOCdevkit"
+pascal-c = "pascal_voc/Pascal-C"

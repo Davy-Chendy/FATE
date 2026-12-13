@@ -1,0 +1,81 @@
+[common]
+drop_path_rate = 0.1
+
+[dinov3]
+bs = 8
+n_gpus = 2
+seed = 321
+total_iter = 38400
+eval_interval = 1600
+
+[dinov2]
+img_size = 448
+batch_size = 4
+eval_batch_size = 2
+lr_backbone = 2e-05
+lr_head = 0.0002
+backbone_out_layers = "four_even"
+head_type = "bin"
+bins_strategy = "linear"
+norm_strategy = "linear"
+num_depth_bins = 256
+trainable_scope = "full"
+max_iters = 38400
+eval_every = 4800
+warmup_iters = 500
+warmup_ratio = 1e-06
+weight_decay = 0.01
+scale_range = [1.0, 1.5]
+color_jitter = 0.1
+min_depth = 0.001
+max_depth = 10.0
+seed = 2021
+amp_dtype = "bf16"
+
+[beit]
+img_size = 448
+batch_size = 4
+eval_batch_size = 2
+lr_backbone = 1e-05
+lr_head = 0.0001
+backbone_out_layers = "four_even"
+head_type = "bin"
+bins_strategy = "linear"
+norm_strategy = "linear"
+num_depth_bins = 256
+trainable_scope = "full"
+max_iters = 38400
+eval_every = 4800
+warmup_iters = 500
+warmup_ratio = 1e-06
+weight_decay = 0.01
+scale_range = [1.0, 1.5]
+color_jitter = 0.1
+min_depth = 0.001
+max_depth = 10.0
+seed = 2021
+amp_dtype = "bf16"
+
+[ibot]
+img_size = 448
+batch_size = 4
+eval_batch_size = 2
+lr_backbone = 2e-05
+lr_head = 0.0002
+backbone_out_layers = "four_even"
+head_type = "bin"
+bins_strategy = "linear"
+norm_strategy = "linear"
+num_depth_bins = 256
+trainable_scope = "full"
+max_iters = 38400
+eval_every = 4800
+warmup_iters = 500
+warmup_ratio = 1e-06
+weight_decay = 0.01
+scale_range = [1.0, 1.5]
+color_jitter = 0.1
+min_depth = 0.001
+max_depth = 10.0
+seed = 2021
+amp_dtype = "bf16"

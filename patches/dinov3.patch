@@ -1,0 +1,349 @@
+diff --git a/dinov3/eval/depth/checkpoint_utils.py b/dinov3/eval/depth/checkpoint_utils.py
+index 03ec60e..ca05691 100644
+--- a/dinov3/eval/depth/checkpoint_utils.py
++++ b/dinov3/eval/depth/checkpoint_utils.py
+@@ -16,6 +16,8 @@ def unwrap_ddp_state_dict(model_state_dict):
+     is_ddp = all([k.startswith("module.") for k in model_state_dict.keys()])
+     if is_ddp:
+         model_state_dict = {k.split("module.", 1)[-1]: v for (k, v) in model_state_dict.items()}
++    else:
++        model_state_dict = {k.replace(".module.", "."): v for (k, v) in model_state_dict.items()}
+     return model_state_dict
+ 
+ 
+diff --git a/dinov3/eval/depth/config.py b/dinov3/eval/depth/config.py
+index 59f9f36..eac33de 100644
+--- a/dinov3/eval/depth/config.py
++++ b/dinov3/eval/depth/config.py
+@@ -116,6 +116,7 @@ class DepthConfig:
+     n_gpus: int = 8
+     num_workers: int = 2
+     seed: int = 321
++    train_backbone: bool = False
+     scheduler: SchedulerConfig = field(default_factory=SchedulerConfig)
+     optimizer: OptimizerConfig = field(default_factory=OptimizerConfig)
+     datasets: DatasetsConfig = field(default_factory=DatasetsConfig)
+diff --git a/dinov3/eval/depth/eval.py b/dinov3/eval/depth/eval.py
+index 11f8e5e..a4069ae 100644
+--- a/dinov3/eval/depth/eval.py
++++ b/dinov3/eval/depth/eval.py
+@@ -4,6 +4,7 @@
+ # the terms of the DINOv3 License Agreement.
+ 
+ import logging
++import os
+ 
+ from typing import Any
+ import torch
+@@ -117,7 +118,11 @@ def evaluate_depther_with_dataloader(
+     else:
+         hook = None
+ 
+-    for batch_img, target in metric_logger.log_every(dataloader, 10, header=header):
++    for batch_img, target in metric_logger.log_every(
++        dataloader,
++        int(os.environ.get("DINOV3_DEPTH_EVAL_LOG_INTERVAL", "10")),
++        header=header,
++    ):
+         index, gt_map = target
+         # batchify augmentations together
+         assert batch_img[0].shape[0] == 1
+diff --git a/dinov3/eval/depth/models/__init__.py b/dinov3/eval/depth/models/__init__.py
+index a4a9cf9..7d9f1ad 100644
+--- a/dinov3/eval/depth/models/__init__.py
++++ b/dinov3/eval/depth/models/__init__.py
+@@ -208,6 +208,7 @@ def build_depther(
+     max_depth: float = 10.0,
+     bins_strategy: str = "linear",
+     norm_strategy: str = "linear",
++    freeze_backbone: bool = True,
+     **kwargs,
+ ):
+     encoder = DinoVisionTransformerWrapper(
+@@ -215,6 +216,7 @@ def build_depther(
+         backbone_out_layers=backbone_out_layers,
+         use_backbone_norm=use_backbone_norm,
+         adapt_to_patch_size=adapt_to_patch_size,
++        freeze_backbone=freeze_backbone,
+     )
+ 
+     decoder = make_head(
+@@ -244,6 +246,7 @@ def make_depther_from_config(
+     config: DecoderConfig,
+     checkpoint_path: str | None = None,
+     autocast_dtype: torch.dtype = torch.float32,
++    freeze_backbone: bool = True,
+ ) -> Depther:
+     depther = build_depther(
+         backbone,
+@@ -259,13 +262,18 @@ def make_depther_from_config(
+         max_depth=config.max_depth,
+         bins_strategy=config.bins_strategy,
+         norm_strategy=config.norm_strategy,
++        freeze_backbone=freeze_backbone,
+         **config.head_kwargs,
+     )
+ 
+     # resume from checkpoint
+     if checkpoint_path is not None:
+         state_dicts, _ = load_checkpoint(checkpoint_path)
+-        # load head state dict, the backbone has its pretrained_weights
+-        depther.decoder.load_state_dict(state_dicts["model"], strict=True)
++        model_state_dict = state_dicts["model"]
++        if any(k.startswith("encoder.") or k.startswith("decoder.") for k in model_state_dict):
++            depther.load_state_dict(model_state_dict, strict=True)
++        else:
++            # load head state dict, the backbone has its pretrained_weights
++            depther.decoder.load_state_dict(model_state_dict, strict=True)
+ 
+     return depther
+diff --git a/dinov3/eval/depth/models/encoder.py b/dinov3/eval/depth/models/encoder.py
+index a09cd9a..c22eb1c 100644
+--- a/dinov3/eval/depth/models/encoder.py
++++ b/dinov3/eval/depth/models/encoder.py
+@@ -67,6 +67,7 @@ class DinoVisionTransformerWrapper(nn.Module):
+         backbone_out_layers: str | tuple[int, ...] | BackboneLayersSet,
+         use_backbone_norm: bool = False,
+         adapt_to_patch_size: PatchSizeAdaptationStrategy = PatchSizeAdaptationStrategy.CENTER_PADDING,
++        freeze_backbone: bool = True,
+     ):
+         super().__init__()
+ 
+@@ -99,8 +100,10 @@ class DinoVisionTransformerWrapper(nn.Module):
+         elif adapt_to_patch_size is PatchSizeAdaptationStrategy.STRETCH:
+             self.patch_size_adapter = StretchToMultiple(input_pad_size)
+ 
+-        # Freeze backbone
+-        self.backbone.requires_grad_(False)
++        if freeze_backbone:
++            self.backbone.requires_grad_(False)
++        else:
++            self.backbone.requires_grad_(True)
+ 
+     def forward(
+         self,
+diff --git a/dinov3/eval/depth/train.py b/dinov3/eval/depth/train.py
+index 2f44095..be6f48f 100644
+--- a/dinov3/eval/depth/train.py
++++ b/dinov3/eval/depth/train.py
+@@ -38,6 +38,18 @@ from dinov3.utils import fix_random_seeds
+ logger = logging.getLogger("dinov3")
+ 
+ 
++def _unwrap_ddp(module: torch.nn.Module) -> torch.nn.Module:
++    if isinstance(module, DDP):
++        return module.module
++    return module
++
++
++def _checkpoint_model(depther: Depther, train_backbone: bool) -> torch.nn.Module:
++    if train_backbone:
++        return depther
++    return depther.decoder
++
++
+ class IterBasedTrainer:
+     def __init__(
+         self,
+@@ -148,6 +160,8 @@ class IterBasedTrainer:
+         )
+ 
+         # put model back to train mode after validation
++        if self.config.train_backbone:
++            self.depther.encoder.train()
+         self.depther.decoder.train()
+ 
+ 
+@@ -160,19 +174,26 @@ def run_epochs(config: DepthConfig, backbone: torch.nn.Module, autocast_dtype: t
+         backbone,
+         config.decoder_head,
+         autocast_dtype=autocast_dtype,
++        freeze_backbone=not config.train_backbone,
+     )
+     depther.train()
+     if torch.cuda.is_available():
+         depther = depther.cuda()
++    trainable_params = [p for p in depther.parameters() if p.requires_grad]
++    n_trainable = sum(p.numel() for p in trainable_params)
++    n_total = sum(p.numel() for p in depther.parameters())
++    logger.info(
++        f"Depth train_backbone={config.train_backbone} | "
++        f"trainable params={n_trainable:,}/{n_total:,}"
++    )
+     optim_param_groups.append(
+         {
+-            "params": depther.decoder.parameters(),
++            "params": trainable_params,
+             "lr": config.optimizer.lr,
+             "betas": (config.optimizer.beta1, config.optimizer.beta2),
+             "weight_decay": config.optimizer.weight_decay,
+         }
+     )
+-    depther.decoder = setup_model_ddp(depther.decoder, device=distributed.get_rank())
+     optimizer = torch.optim.AdamW(optim_param_groups)
+ 
+     # 2- define scheduler
+@@ -229,17 +250,24 @@ def run_epochs(config: DepthConfig, backbone: torch.nn.Module, autocast_dtype: t
+     if config.load_from is not None:
+         logger.info(f"RESUMING CHECKPOINT from {config.load_from}")
+         chkpt, iteration = load_checkpoint(config.load_from)
+-        depther.decoder.load_state_dict(chkpt["model"])
++        if config.train_backbone:
++            depther.load_state_dict(chkpt["model"])
++        else:
++            depther.decoder.load_state_dict(chkpt["model"])
+         optimizer.load_state_dict(chkpt["optimizer"])
+         trainer.global_step = iteration or float("inf")  # type: ignore
+ 
++    if config.train_backbone:
++        depther.encoder = setup_model_ddp(depther.encoder, device=distributed.get_rank())
++    depther.decoder = setup_model_ddp(depther.decoder, device=distributed.get_rank())
++
+     metric_logger = MetricLogger(delimiter="  ")
+     metric_logger.add_meter("loss", SmoothedValue(window_size=4, fmt="{value:.3f}"))
+     logger.info(f"Built trainer with start: {trainer.global_step} | total_iter {trainer.total_iter}")
+ 
+     for batch in metric_logger.log_every(
+         trainer.train_dataloader,
+-        50,
++        int(os.environ.get("DINOV3_DEPTH_TRAIN_LOG_INTERVAL", "50")),
+         header="Train: ",
+         start_iteration=trainer.global_step,
+         n_iterations=trainer.total_iter,
+@@ -257,7 +285,7 @@ def run_epochs(config: DepthConfig, backbone: torch.nn.Module, autocast_dtype: t
+                 save_checkpoint(
+                     config.output_dir,
+                     iteration=trainer.global_step,
+-                    model=trainer.depther.decoder,
++                    model=_checkpoint_model(trainer.depther, config.train_backbone),
+                     optimizer=trainer.optimizer,
+                 )
+             metric_logger.synchronize_between_processes()
+@@ -272,7 +300,7 @@ def run_epochs(config: DepthConfig, backbone: torch.nn.Module, autocast_dtype: t
+         save_checkpoint(
+             config.output_dir,
+             iteration=trainer.global_step,
+-            model=trainer.depther.decoder,
++            model=_checkpoint_model(trainer.depther, config.train_backbone),
+             optimizer=trainer.optimizer,
+         )
+ 
+diff --git a/dinov3/eval/depth/transforms.py b/dinov3/eval/depth/transforms.py
+index da27e32..d9c1351 100644
+--- a/dinov3/eval/depth/transforms.py
++++ b/dinov3/eval/depth/transforms.py
+@@ -80,7 +80,7 @@ class ColorAug(torch.nn.Module):
+             image_aug = np.clip(image_aug, 0, 255)
+             image_aug = image_aug / 255
+ 
+-            return image_aug.permute((2, 0, 1))
++            return image_aug.permute((2, 0, 1)).to(dtype=img.dtype)
+         return img
+ 
+ 
+diff --git a/dinov3/hub/backbones.py b/dinov3/hub/backbones.py
+index 1a2a9b2..7d78380 100644
+--- a/dinov3/hub/backbones.py
++++ b/dinov3/hub/backbones.py
+@@ -139,6 +139,11 @@ def _make_dinov3_vit(
+             url = convert_path_or_url_to_url(weights)
+         state_dict = torch.hub.load_state_dict_from_url(url, map_location="cpu", check_hash=check_hash)
+         model.load_state_dict(state_dict, strict=True)
++    elif os.getenv("FATE_PREPARED"):
++        # A complete finetuned state is loaded next. Preserve the RNG position
++        # of the original pretrained=True path for the shuffled target stream.
++        with torch.random.fork_rng(devices=[]):
++            model.init_weights()
+     else:
+         model.init_weights()
+     return model
+@@ -281,6 +286,7 @@ def dinov3_vitb16(
+     pretrained: bool = True,
+     weights: Union[Weights, str] = Weights.LVD1689M,
+     check_hash: bool = False,
++    drop_path_rate: float = 0.0,
+     **kwargs,
+ ):
+     if "hash" not in kwargs:
+@@ -299,7 +305,7 @@ def dinov3_vitb16(
+         num_heads=12,
+         ffn_ratio=4,
+         qkv_bias=True,
+-        drop_path_rate=0.0,
++        drop_path_rate=drop_path_rate,
+         layerscale_init=1.0e-05,
+         norm_layer="layernormbf16",
+         ffn_layer="mlp",
+@@ -454,6 +460,7 @@ def dinov3_vit7b16(
+     pretrained: bool = True,
+     weights: Union[Weights, str] = Weights.LVD1689M,
+     check_hash: bool = False,
++    drop_path_rate: float = 0.0,
+     **kwargs,
+ ):
+     if weights == Weights.LVD1689M:
+@@ -477,7 +484,7 @@ def dinov3_vit7b16(
+         num_heads=32,
+         ffn_ratio=3,
+         qkv_bias=False,
+-        drop_path_rate=0.0,
++        drop_path_rate=drop_path_rate,
+         layerscale_init=1.0e-05,
+         norm_layer="layernormbf16",
+         ffn_layer="swiglu64",
+diff --git a/dinov3/layers/block.py b/dinov3/layers/block.py
+index 2051a1a..0947e8b 100644
+--- a/dinov3/layers/block.py
++++ b/dinov3/layers/block.py
+@@ -66,6 +66,12 @@ class SelfAttentionBlock(nn.Module):
+         self.ls2 = LayerScale(dim, init_values=init_values, device=device) if init_values else nn.Identity()
+ 
+         self.sample_drop_ratio = drop_path
++        self.independent_sample_drop = False
++
++    def _independent_drop_mask(self, x: Tensor) -> Tensor:
++        keep_prob = 1.0 - self.sample_drop_ratio
++        mask = torch.empty((x.shape[0], 1, 1), dtype=x.dtype, device=x.device)
++        return mask.bernoulli_(keep_prob).div_(keep_prob)
+ 
+     @staticmethod
+     def _maybe_index_rope(rope: tuple[Tensor, Tensor] | None, indices: Tensor) -> tuple[Tensor, Tensor] | None:
+@@ -90,7 +96,12 @@ class SelfAttentionBlock(nn.Module):
+         sample_subset_size = max(int(b * (1 - self.sample_drop_ratio)), 1)
+         residual_scale_factor = b / sample_subset_size
+ 
+-        if self.training and self.sample_drop_ratio > 0.0:
++        if self.training and self.sample_drop_ratio > 0.0 and self.independent_sample_drop:
++            residual_1 = self.ls1(self.attn(self.norm1(x), rope=rope))
++            x_attn = x + residual_1 * self._independent_drop_mask(x)
++            residual_2 = self.ls2(self.mlp(self.norm2(x_attn)))
++            x_ffn = x_attn + residual_2 * self._independent_drop_mask(x_attn)
++        elif self.training and self.sample_drop_ratio > 0.0:
+             indices_1 = (torch.randperm(b, device=x.device))[:sample_subset_size]
+ 
+             x_subset_1 = x[indices_1]
+@@ -133,7 +144,23 @@ class SelfAttentionBlock(nn.Module):
+         sample_subset_sizes = [max(int(b * (1 - self.sample_drop_ratio)), 1) for b in b_list]
+         residual_scale_factors = [b / sample_subset_size for b, sample_subset_size in zip(b_list, sample_subset_sizes)]
+ 
+-        if self.training and self.sample_drop_ratio > 0.0:
++        if self.training and self.sample_drop_ratio > 0.0 and self.independent_sample_drop:
++            flattened, shapes, num_tokens = cat_keep_shapes(x_list)
++            norm1 = uncat_with_shapes(self.norm1(flattened), shapes, num_tokens)
++            residual_1_list = self.attn.forward_list(norm1, rope_list=rope_list)
++            x_attn_list = [
++                x + self.ls1(residual_1) * self._independent_drop_mask(x)
++                for x, residual_1 in zip(x_list, residual_1_list)
++            ]
++
++            flattened, shapes, num_tokens = cat_keep_shapes(x_attn_list)
++            norm2_list = uncat_with_shapes(self.norm2(flattened), shapes, num_tokens)
++            residual_2_list = self.mlp.forward_list(norm2_list)
++            x_ffn = [
++                x_attn + self.ls2(residual_2) * self._independent_drop_mask(x_attn)
++                for x_attn, residual_2 in zip(x_attn_list, residual_2_list)
++            ]
++        elif self.training and self.sample_drop_ratio > 0.0:
+             indices_1_list = [
+                 (torch.randperm(b, device=x.device))[:sample_subset_size]
+                 for x, b, sample_subset_size in zip(x_list, b_list, sample_subset_sizes)

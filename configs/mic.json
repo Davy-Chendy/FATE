@@ -1,0 +1,91 @@
+{
+  "protocol_version": "depth_mic_protocol_v1",
+  "datasets": {
+    "nyu_c_s5": {
+      "severity": 5,
+      "samples_per_corruption": 654,
+      "selection": {
+        "corruptions": [
+          "contrast",
+          "defocus_blur",
+          "glass_blur",
+          "motion_blur",
+          "zoom_blur",
+          "color_quant"
+        ],
+        "expected_sample_count": 3924
+      },
+      "full": {
+        "corruptions": [
+          "contrast",
+          "defocus_blur",
+          "glass_blur",
+          "motion_blur",
+          "zoom_blur",
+          "color_quant",
+          "brightness",
+          "dark",
+          "elastic_transform",
+          "gaussian_noise",
+          "impulse_noise",
+          "shot_noise",
+          "iso_noise",
+          "pixelate",
+          "jpeg_compression"
+        ],
+        "expected_sample_count": 9810
+      },
+      "data_fingerprints": {
+        "corruption_index": {
+          "sha256": "d326ea2795eda5d48f7e689b3d421ec482199e6b9b978a178c7106c4a2ae6a95"
+        },
+        "clean_test_split": {
+          "sha256": "e92c191d5835a22589b843c11b80cd7235d5bd0d4136e42a6debcea4511bf906"
+        }
+      }
+    },
+    "kitti_c_s5": {
+      "severity": 5,
+      "samples_per_corruption": 652,
+      "selection": {
+        "corruptions": [
+          "fog",
+          "contrast",
+          "defocus_blur",
+          "gaussian_noise",
+          "color_quant",
+          "pixelate"
+        ],
+        "expected_sample_count": 3912
+      },
+      "full": {
+        "corruptions": [
+          "brightness",
+          "dark",
+          "fog",
+          "frost",
+          "snow",
+          "contrast",
+          "defocus_blur",
+          "glass_blur",
+          "motion_blur",
+          "zoom_blur",
+          "elastic_transform",
+          "color_quant",
+          "gaussian_noise",
+          "impulse_noise",
+          "shot_noise",
+          "iso_noise",
+          "pixelate",
+          "jpeg_compression"
+        ],
+        "expected_sample_count": 11736
+      },
+      "data_fingerprints": {
+        "eigen_test_split": {
+          "sha256": "22bc01266c08dbb1275e0b9e6a824e89ea2dab0b9021341ebb39573d7addceac"
+        }
+      }
+    }
+  }
+}

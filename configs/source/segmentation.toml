@@ -1,0 +1,51 @@
+[common]
+dataset = "cityscapes"
+train_split = "train"
+val_split = "val"
+drop_path_rate = 0.1
+scale_range = [0.5, 2.0]
+random_flip_prob = 0.5
+cat_max_ratio = 0.75
+color_jitter = 0.0
+backbone_out_layers = "four_even"
+head_type = "mlp_gn"
+head_dropout = 0.1
+head_hidden_channels = 256
+head_norm_groups = 32
+num_classes = 19
+ignore_index = 255
+max_iters = 40000
+eval_every = 5000
+batch_size = 4
+eval_batch_size = 1
+lr_backbone = 6e-05
+lr_head = 0.0006
+trainable_scope = "full"
+weight_decay = 0.01
+warmup_iters = 1500
+warmup_ratio = 1e-06
+seed = 2021
+
+[dinov3]
+crop_size = [1024, 1024]
+eval_size = [1024, 1024]
+eval_stride = [768, 768]
+eval_mode = "slide"
+
+[dinov2]
+img_size = 1008
+eval_size = 1008
+eval_stride = 756
+amp_dtype = "bf16"
+
+[beit]
+img_size = 1024
+eval_size = 1024
+eval_stride = 768
+amp_dtype = "bf16"
+
+[ibot]
+img_size = 1024
+eval_size = 1024
+eval_stride = 768
+amp_dtype = "bf16"

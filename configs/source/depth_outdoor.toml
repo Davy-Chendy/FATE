@@ -1,0 +1,64 @@
+[common]
+drop_path_rate = 0.1
+model_dtype = "bfloat16"
+input_height = 352
+input_width = 1120
+batch_size = 8
+max_iters = 144750
+eval_every = 2895
+save_every = 2895
+max_val_samples = 0
+seed = 321
+beta1 = 0.9
+beta2 = 0.99
+warmup_iters = 48250
+gradient_clip = 35.0
+weight_decay = 0.01
+
+[dinov3]
+backbone_out_layers = "FOUR_EVEN_INTERVALS"
+decoder_norm = "groupnorm"
+num_workers = 0
+lr = 2e-05
+scheduler_total_iters = 144750
+no_use_batchnorm = true
+
+[dinov2]
+backbone_out_layers = "four_even"
+head_type = "bin"
+num_depth_bins = 256
+bins_strategy = "linear"
+norm_strategy = "linear"
+trainable_scope = "full"
+eval_batch_size = 1
+num_workers = 4
+lr_backbone = 2e-05
+lr_head = 0.0002
+warmup_ratio = 1e-06
+
+[beit]
+backbone_out_layers = "four_even"
+head_type = "bin"
+num_depth_bins = 256
+bins_strategy = "linear"
+norm_strategy = "linear"
+trainable_scope = "full"
+eval_batch_size = 1
+num_workers = 0
+lr_backbone = 2e-05
+lr_head = 0.0002
+warmup_ratio = 1e-06
+
+[ibot]
+backbone_out_layers = "four_even"
+head_type = "bin"
+num_depth_bins = 256
+bins_strategy = "linear"
+norm_strategy = "linear"
+trainable_scope = "full"
+eval_batch_size = 1
+num_workers = 0
+lr_backbone = 2e-05
+lr_head = 0.0002
+warmup_ratio = 1e-06
+scheduler_total_iters = 144750

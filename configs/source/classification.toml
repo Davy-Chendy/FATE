@@ -1,0 +1,36 @@
+[common]
+epochs = 10
+batch_size = 128
+target_size = 224
+lr_backbone = 2e-05
+lr_head = 0.0002
+drop_path_rate = 0.1
+weight_decay = 0.01
+label_smoothing = 0.1
+seed = 2021
+
+[dinov3]
+trainable_scope = "full"
+crop_scale_min = 0.08
+warmup_fraction = 0.1
+
+[dinov2]
+train_scope = "full"
+max_train_batches = 0
+max_val_batches = 0
+mark_paper_usable_source = true
+allow_random_head = true
+
+[beit]
+train_scope = "full"
+max_train_batches = 0
+max_val_batches = 0
+mark_paper_usable_source = true
+allow_random_head = true
+
+[ibot]
+train_scope = "full"
+max_train_batches = 0
+max_val_batches = 0
+mark_paper_usable_source = true
+allow_random_head = true

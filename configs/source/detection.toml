@@ -1,0 +1,63 @@
+[common]
+dataset = "coco"
+train_split = "train2017"
+val_split = "val2017"
+drop_path_rate = 0.1
+epochs = 12
+batch_size = 1
+eval_batch_size = 1
+num_classes = 80
+out_layer = "last"
+out_channels = 256
+norm_groups = 32
+feature_pyramid = true
+pyramid_style = "simple_p2p6"
+anchor_sizes = [16, 32, 64, 128, 256]
+anchor_ratios = [0.5, 1.0, 2.0]
+anchor_scales_per_octave = 3
+bbox_loss_type = "giou"
+score_thresh = 0.001
+nms_thresh = 0.5
+detections_per_img = 100
+fg_iou_thresh = 0.5
+bg_iou_thresh = 0.4
+topk_candidates = 1000
+trainable_scope = "full"
+weight_decay = 0.05
+warmup_iters = 1000
+clip_grad_norm = 1.0
+random_flip_prob = 0.5
+photometric_prob = 0.0
+aspect_ratio_group_factor = -1
+best_metric = "COCO_bbox_AP"
+disable_kitti_r40_eval = true
+amp = true
+seed = 2021
+
+[dinov3]
+min_size = [512, 576, 640, 704]
+max_size = 1024
+backbone_lr = 1e-05
+head_lr = 0.0001
+
+[dinov2]
+min_size = [518, 574, 630, 686]
+max_size = 1036
+size_divisible = 14
+backbone_lr = 2e-05
+head_lr = 0.0002
+
+[beit]
+min_size = [512]
+max_size = 512
+size_divisible = 32
+fixed_size = [512, 512]
+backbone_lr = 1e-05
+head_lr = 0.0001
+
+[ibot]
+min_size = [512, 576, 640, 704]
+max_size = 1024
+size_divisible = 32
+backbone_lr = 2e-05
+head_lr = 0.0002
